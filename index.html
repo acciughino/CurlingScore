@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="it" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Curling Score</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1318">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#0f1318;--card:#171c23;--ink:#eef1f5;--mute:#9aa6b5;--line:#2a313b;--accent:#6ba4ff;--accent-ink:#0a1220;--err:#ff8a80;--soft:#202733;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:560px;margin:0 auto;padding:16px 14px 40px}
+h1{font-size:22px;margin:4px 0 2px}h2{font-size:16px;margin:0 0 10px}
+.sub{color:var(--mute);margin:0 0 16px;font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
+input[type=text],select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit}
+.row{display:flex;gap:10px}.row>*{flex:1}
+button{font:inherit;font-weight:600;border:0;border-radius:12px;padding:13px 14px;background:var(--accent);color:var(--accent-ink);cursor:pointer;text-align:center;display:block;width:100%}
+button.sec{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+button.ghost{background:transparent;color:var(--mute);font-weight:500;padding:8px}
+.dot{display:inline-block;width:14px;height:14px;border-radius:50%;border:1px solid rgba(255,255,255,.4);vertical-align:-2px;margin-right:6px}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;text-align:center}
+th,td{padding:8px 6px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+th{font-size:12px;color:var(--mute);font-weight:600}
+td.name,th.name{text-align:left;white-space:nowrap;position:sticky;left:0;background:var(--card)}
+td.tot{font-weight:800;font-size:20px}
+td.cur,th.cur{background:var(--soft)}
+.ham{font-size:11px;color:var(--mute);margin-left:4px}
+.status{padding:10px 12px;border-radius:10px;background:var(--soft);font-weight:600;margin-bottom:14px}
+.big{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.seg button{background:var(--soft);color:var(--ink);border:2px solid var(--line);padding:12px 6px;font-size:14px}
+.seg button.on{border-color:var(--accent);background:var(--card)}
+.step{display:flex;align-items:center;justify-content:center;gap:18px;margin:14px 0}
+.step button{width:52px;padding:10px}
+.step output{font-size:40px;font-weight:800;min-width:50px;text-align:center}
+canvas{width:100%;display:block;border-radius:10px;background:#000;touch-action:manipulation}
+.instr{font-weight:700;font-size:17px;margin:0 0 10px;color:var(--accent)}
+.verdict{font-size:14px;color:var(--mute);margin:10px 0 0}
+.warn{color:#f0b04a}
+.err{color:var(--err);font-weight:600}
+.tip{font-size:13px;color:var(--mute);margin:10px 0 0}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>🥌 Curling Score</h1>
+  <p class="sub">Foto della house, punti dell’end, tabellone aggiornato.</p>
+  <div id="root"></div>
+  <input type="file" id="cam" accept="image/*" capture="environment" class="hidden">
+  <input type="file" id="gal" accept="image/*" class="hidden">
+</main>
+<script>
+/*CORE*/
+var HUE={
+  rosso:function(h,s,v){return (h<14||h>345)&&s>.5&&v>.3},
+  giallo:function(h,s,v){return h>=38&&h<=68&&s>.45&&v>.5},
+  blu:function(h,s,v){return h>=195&&h<=255&&s>.45&&v>.25},
+  verde:function(h,s,v){return h>=85&&h<=165&&s>.4&&v>.25}
+};
+var STONE_R=0.0793;   // raggio pietra / raggio house (0,145 m / 1,829 m)
+function hsv(r,g,b){
+  r/=255;g/=255;b/=255;
+  var mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn,h=0;
+  if(d){if(mx===r)h=((g-b)/d+6)%6;else if(mx===g)h=(b-r)/d+2;else h=(r-g)/d+4;h*=60}
+  return [h,mx?d/mx:0,mx];
+}
+// im = {width,height,data(RGBA)}; ca/cb = nomi colore squadra A/B
+function detect(im,cx,cy,R,ca,cb){
+  var W=im.width,H=im.height,d=im.data,fa=HUE[ca],fb=HUE[cb];
+  var lab=new Uint8Array(W*H),L=1.3*R,L2=L*L;
+  var x0=Math.max(0,Math.floor(cx-L)),x1=Math.min(W-1,Math.ceil(cx+L));
+  var y0=Math.max(0,Math.floor(cy-L)),y1=Math.min(H-1,Math.ceil(cy+L));
+  for(var y=y0;y<=y1;y++)for(var x=x0;x<=x1;x++){
+    var dx=x-cx,dy=y-cy;if(dx*dx+dy*dy>L2)continue;
+    var i=y*W+x,p=i*4,c=hsv(d[p],d[p+1],d[p+2]);
+    if(fa(c[0],c[1],c[2]))lab[i]=1;else if(fb(c[0],c[1],c[2]))lab[i]=2;
+  }
+  var out=[],minA=0.0008*R*R,maxA=0.016*R*R;
+  for(var y=y0;y<=y1;y++)for(var x=x0;x<=x1;x++){
+    var s0=y*W+x,t=lab[s0];if(!t)continue;
+    var st=[s0],sx=0,sy=0,n=0,a=x,b=x,c2=y,e=y;lab[s0]=0;
+    while(st.length){
+      var q=st.pop(),qx=q%W,qy=(q-qx)/W;n++;sx+=qx;sy+=qy;
+      if(qx<a)a=qx;if(qx>b)b=qx;if(qy<c2)c2=qy;if(qy>e)e=qy;
+      var nb=[q-1,q+1,q-W,q+W];
+      for(var k=0;k<4;k++){var m=nb[k];
+        if(m>=0&&m<W*H&&lab[m]===t&&Math.abs((m%W)-qx)<=1){lab[m]=0;st.push(m)}}
+    }
+    if(n<minA||n>maxA)continue;
+    var bw=b-a+1,bh=e-c2+1,fill=n/(bw*bh),asp=bw/bh;
+    if(fill<0.5||asp<0.55||asp>1.8)continue;
+    out.push({t:t===1?"a":"b",x:sx/n,y:sy/n});
+  }
+  return out;
+}
+function score(stones,cx,cy,R){
+  var lim=R*(1+STONE_R);
+  var L=stones.map(function(s){return {t:s.t,d:Math.hypot(s.x-cx,s.y-cy)}})
+    .filter(function(s){return s.d<=lim}).sort(function(a,b){return a.d-b.d});
+  if(!L.length)return {team:null,pts:0,warn:"",list:L};
+  var t=L[0].t,n=0;while(n<L.length&&L[n].t===t)n++;
+  var warn="";
+  if(n<L.length&&L[n].d-L[n-1].d<0.02*R)warn="Distanze molto simili tra le due squadre: se serve, misura.";
+  return {team:t,pts:n,warn:warn,list:L};
+}
+/*ENDCORE*/
+(function(){
+"use strict";
+var KEY="curling-score-v2";
+var COLORS={rosso:"#e5483d",giallo:"#f2c200",blu:"#3a7be0",verde:"#35b16a"};
+var root=document.getElementById("root");
+var S=load()||{started:false,a:{name:"Squadra A",color:"rosso"},b:{name:"Squadra B",color:"giallo"},total:8,hammer:"a",ends:[]};
+var pending=null,resetAsk=false,mode="a";
+var cv=document.createElement("canvas"),ctx=cv.getContext("2d"),imgC=null,imgData=null;
+
+function load(){try{var t=localStorage.getItem(KEY);return t?JSON.parse(t):null}catch(e){return null}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]})}
+function other(t){return t==="a"?"b":"a"}
+function tot(t){return S.ends.reduce(function(n,e){return n+e[t]},0)}
+function dot(t){return "<span class=\"dot\" style=\"background:"+COLORS[S[t].color]+"\"></span>"}
+function nm(t){return dot(t)+esc(S[t].name)}
+function isOver(){return S.ends.length>=S.total&&tot("a")!==tot("b")}
+
+function render(){
+  root.innerHTML=S.started?gameHTML():setupHTML();
+  var w=document.getElementById("cvwrap");if(w){w.appendChild(cv);draw()}
+}
+function setupHTML(){
+  var opts=function(sel){return Object.keys(COLORS).map(function(c){return "<option value=\""+c+"\""+(c===sel?" selected":"")+">"+c[0].toUpperCase()+c.slice(1)+"</option>"}).join("")};
+  return "<div class=\"card\"><h2>Nuova partita</h2>"+
+  "<div class=\"row\"><div><label>Squadra A</label><input type=\"text\" id=\"na\" value=\""+esc(S.a.name)+"\" maxlength=\"20\"></div>"+
+  "<div><label>Colore maniglie A</label><select id=\"ca\">"+opts(S.a.color)+"</select></div></div>"+
+  "<div class=\"row\"><div><label>Squadra B</label><input type=\"text\" id=\"nb\" value=\""+esc(S.b.name)+"\" maxlength=\"20\"></div>"+
+  "<div><label>Colore maniglie B</label><select id=\"cb\">"+opts(S.b.color)+"</select></div></div>"+
+  "<div class=\"row\"><div><label>Numero di end</label><select id=\"tot\">"+[4,6,8,10].map(function(n){return "<option"+(n===S.total?" selected":"")+">"+n+"</option>"}).join("")+"</select></div>"+
+  "<div><label>Martello al primo end</label><select id=\"ham\"><option value=\"a\""+(S.hammer==="a"?" selected":"")+">"+esc(S.a.name)+"</option><option value=\"b\""+(S.hammer==="b"?" selected":"")+">"+esc(S.b.name)+"</option></select></div></div>"+
+  "<p class=\"tip\">I colori servono per riconoscere le maniglie nella foto e devono essere diversi.</p>"+
+  "<div style=\"height:12px\"></div><button data-act=\"start\">Inizia la partita</button><p id=\"serr\" class=\"err\"></p></div>";
+}
+function board(){
+  var n=Math.max(S.total,S.ends.length+(S.ends.length>=S.total?1:0)),cur=S.ends.length;
+  var h="<div class=\"tbl\"><table><thead><tr><th class=\"name\"></th>";
+  for(var i=0;i<n;i++)h+="<th"+(i===cur?" class=\"cur\"":"")+">"+(i+1)+"</th>";
+  h+="<th>TOT</th></tr></thead><tbody>";
+  ["a","b"].forEach(function(t){
+    h+="<tr><td class=\"name\">"+nm(t)+(S.hammer===t&&!isOver()?"<span class=\"ham\">● martello</span>":"")+"</td>";
+    for(var i=0;i<n;i++){var e=S.ends[i];
+      h+="<td"+(i===cur?" class=\"cur\"":"")+">"+(e?(e[t]>0?"<b>"+e[t]+"</b>":(e[other(t)]>0?"0":"–")):"")+"</td>"}
+    h+="<td class=\"tot\">"+tot(t)+"</td></tr>";
+  });
+  return h+"</tbody></table></div>";
+}
+function statusText(){
+  var a=tot("a"),b=tot("b");
+  if(S.ends.length>=S.total){
+    if(a!==b)return "🏁 Partita finita: vince "+esc(S[a>b?"a":"b"].name)+" "+Math.max(a,b)+"–"+Math.min(a,b);
+    return "Pareggio dopo "+S.total+" end: serve un end extra";
+  }
+  return (S.ends.length===0?"Si parte":"End "+S.ends.length+" registrato")+" · prossimo: end "+(S.ends.length+1)+" di "+S.total;
+}
+function gameHTML(){
+  var h="<div class=\"status\">"+statusText()+"</div><div class=\"card\">"+board()+"</div>";
+  if(pending)h+=pendingHTML();
+  else if(!isOver()){
+    h+="<div class=\"card\"><h2>End "+(S.ends.length+1)+"</h2>"+
+    "<div class=\"big\"><button data-act=\"cam\">📷 Scatta foto</button><button class=\"sec\" data-act=\"gal\">🖼️ Galleria</button></div>"+
+    "<button class=\"sec\" data-act=\"manual\">Inserisci a mano / end nullo</button>"+
+    "<p class=\"tip\">Scatta dall’alto, con tutta la house inquadrata. Poi tocchi il centro e il bordo della house e l’app cerca le maniglie.</p></div>";
+  }
+  h+="<div class=\"row\">"+(S.ends.length?"<button class=\"ghost\" data-act=\"undo\">↩︎ Annulla ultimo end</button>":"<span></span>")+
+    (resetAsk?"<button class=\"ghost err\" data-act=\"reset2\">Sicuro? Cancella tutto</button>":"<button class=\"ghost\" data-act=\"reset\">Nuova partita</button>")+"</div>";
+  return h;
+}
+function commitPanel(p){
+  var h="<label>Chi segna?</label><div class=\"seg\">"+
+    "<button data-act=\"team\" data-v=\"a\" class=\""+(p.team==="a"?"on":"")+"\">"+nm("a")+"</button>"+
+    "<button data-act=\"team\" data-v=\"b\" class=\""+(p.team==="b"?"on":"")+"\">"+nm("b")+"</button>"+
+    "<button data-act=\"team\" data-v=\"n\" class=\""+(!p.team?"on":"")+"\">Nessuno</button></div>";
+  if(p.team)h+="<div class=\"step\"><button class=\"sec\" data-act=\"minus\">−</button><output>"+p.pts+"</output><button class=\"sec\" data-act=\"plus\">+</button></div>";
+  else h+="<p class=\"tip\">End nullo: 0–0, il martello resta alla stessa squadra.</p><div style=\"height:8px\"></div>";
+  return h+"<button data-act=\"commit\">Registra end "+(S.ends.length+1)+(p.team?" · "+esc(S[p.team].name)+" +"+p.pts:" · nullo")+"</button>"+
+    "<div style=\"height:8px\"></div><button class=\"sec\" data-act=\"cancel\">Scarta</button>";
+}
+function pendingHTML(){
+  var p=pending,h="<div class=\"card\"><h2>End "+(S.ends.length+1)+"</h2>";
+  if(p.manual)return h+commitPanel(p)+"</div>";
+  if(p.phase==="button")return h+"<p class=\"instr\">1 · Tocca il centro della house (il button)</p><div id=\"cvwrap\"></div><div style=\"height:10px\"></div><button class=\"sec\" data-act=\"cancel\">Scarta</button></div>";
+  if(p.phase==="edge")return h+"<p class=\"instr\">2 · Tocca il bordo esterno della house</p><div id=\"cvwrap\"></div><div style=\"height:10px\"></div><button class=\"sec\" data-act=\"redo\">Rifai il centro</button></div>";
+  h+="<div id=\"cvwrap\"></div>"+
+    "<label>Tocca la foto per correggere le pietre</label><div class=\"seg\">"+
+    "<button data-act=\"mode\" data-v=\"a\" class=\""+(mode==="a"?"on":"")+"\">"+nm("a")+"</button>"+
+    "<button data-act=\"mode\" data-v=\"b\" class=\""+(mode==="b"?"on":"")+"\">"+nm("b")+"</button>"+
+    "<button data-act=\"mode\" data-v=\"x\" class=\""+(mode==="x"?"on":"")+"\">Rimuovi</button></div>"+
+    "<p class=\"tip\">Su una pietra già rilevata la cambia di squadra (o la toglie con Rimuovi). In un punto vuoto aggiunge una pietra.</p>"+
+    "<p class=\"verdict\">"+p.note+(p.warn?" <span class=\"warn\">"+esc(p.warn)+"</span>":"")+"</p><div style=\"height:6px\"></div>";
+  return h+commitPanel(p)+"<div style=\"height:8px\"></div><button class=\"ghost\" data-act=\"redo\">Rifai il centro e il bordo</button></div>";
+}
+
+// ---- foto e disegno
+function loadPhoto(file){
+  if(!file)return;
+  var url=URL.createObjectURL(file),im=new Image();
+  im.onload=function(){
+    var k=Math.min(1,1000/Math.max(im.width,im.height));
+    imgC=document.createElement("canvas");imgC.width=Math.round(im.width*k);imgC.height=Math.round(im.height*k);
+    imgC.getContext("2d").drawImage(im,0,0,imgC.width,imgC.height);
+    imgData=imgC.getContext("2d").getImageData(0,0,imgC.width,imgC.height);
+    cv.width=imgC.width;cv.height=imgC.height;URL.revokeObjectURL(url);
+    pending={phase:"button",team:null,pts:1,stones:[],note:""};render();
+  };
+  im.onerror=function(){URL.revokeObjectURL(url)};
+  im.src=url;
+}
+function draw(){
+  if(!imgC||!pending||pending.manual)return;
+  var p=pending;ctx.drawImage(imgC,0,0);
+  var lw=Math.max(2,cv.width/300);
+  if(p.c){
+    ctx.strokeStyle="#fff";ctx.lineWidth=lw;
+    ctx.beginPath();ctx.moveTo(p.c.x-14,p.c.y);ctx.lineTo(p.c.x+14,p.c.y);ctx.moveTo(p.c.x,p.c.y-14);ctx.lineTo(p.c.x,p.c.y+14);ctx.stroke();
+  }
+  if(p.R){
+    ctx.setLineDash([8,6]);ctx.strokeStyle="#fff";ctx.beginPath();ctx.arc(p.c.x,p.c.y,p.R,0,7);ctx.stroke();ctx.setLineDash([]);
+    var lim=p.R*(1+STONE_R),rank={};
+    (p.res&&p.res.list||[]).forEach(function(s,i){rank[s.x+","+s.y]=i+1});
+    p.stones.forEach(function(s){
+      var inH=Math.hypot(s.x-p.c.x,s.y-p.c.y)<=lim;
+      ctx.lineWidth=lw*1.6;ctx.strokeStyle=COLORS[S[s.t].color];ctx.globalAlpha=inH?1:.5;
+      ctx.beginPath();ctx.arc(s.x,s.y,p.R*STONE_R,0,7);ctx.stroke();ctx.globalAlpha=1;
+    });
+    (p.ranked||[]).forEach(function(s,i){
+      ctx.fillStyle="#000";ctx.fillRect(s.x-9,s.y-10,18,20);ctx.fillStyle="#fff";ctx.font="bold 15px system-ui";ctx.textAlign="center";ctx.fillText(String(i+1),s.x,s.y+6);
+    });
+  }
+}
+function recompute(){
+  var p=pending,r=score(p.stones,p.c.x,p.c.y,p.R);
+  var lim=p.R*(1+STONE_R);
+  p.ranked=p.stones.filter(function(s){return Math.hypot(s.x-p.c.x,s.y-p.c.y)<=lim})
+    .sort(function(a,b){return Math.hypot(a.x-p.c.x,a.y-p.c.y)-Math.hypot(b.x-p.c.x,b.y-p.c.y)});
+  p.res=r;p.team=r.team;p.pts=r.team?r.pts:0;p.warn=r.warn;
+  var na=r.list.filter(function(s){return s.t==="a"}).length,nb=r.list.length-na;
+  p.note=p.stones.length?"Pietre nella house: "+esc(S.a.name)+" "+na+", "+esc(S.b.name)+" "+nb+". Controlla i cerchi sulla foto.":"Nessuna maniglia rilevata: controlla i colori scelti o aggiungi le pietre toccando la foto.";
+}
+cv.addEventListener("click",function(ev){
+  var p=pending;if(!p||p.manual)return;
+  var b=cv.getBoundingClientRect(),x=(ev.clientX-b.left)*cv.width/b.width,y=(ev.clientY-b.top)*cv.height/b.height;
+  if(p.phase==="button"){p.c={x:x,y:y};p.phase="edge";render()}
+  else if(p.phase==="edge"){
+    p.R=Math.hypot(x-p.c.x,y-p.c.y);if(p.R<30){return}
+    p.stones=detect(imgData,p.c.x,p.c.y,p.R,S.a.color,S.b.color);p.phase="review";recompute();render();
+  }else{
+    var best=-1,bd=p.R*0.1;
+    p.stones.forEach(function(s,i){var d=Math.hypot(s.x-x,s.y-y);if(d<bd){bd=d;best=i}});
+    if(best>=0){if(mode==="x")p.stones.splice(best,1);else p.stones[best].t=mode}
+    else if(mode!=="x")p.stones.push({t:mode,x:x,y:y});
+    recompute();render();
+  }
+});
+
+function commit(){
+  var p=pending;if(!p)return;
+  var e={a:0,b:0,h:S.hammer};if(p.team)e[p.team]=p.pts;
+  S.ends.push(e);if(p.team)S.hammer=other(p.team);
+  pending=null;save();render();
+}
+document.addEventListener("click",function(ev){
+  var b=ev.target.closest("[data-act]");if(!b)return;
+  var a=b.getAttribute("data-act"),v=b.getAttribute("data-v");
+  if(a==="start"){
+    var ca=document.getElementById("ca").value,cb=document.getElementById("cb").value;
+    if(ca===cb){document.getElementById("serr").textContent="Scegli due colori diversi.";return}
+    S={started:true,a:{name:document.getElementById("na").value.trim()||"Squadra A",color:ca},b:{name:document.getElementById("nb").value.trim()||"Squadra B",color:cb},total:parseInt(document.getElementById("tot").value,10),hammer:document.getElementById("ham").value,ends:[]};
+    save();render();
+  }else if(a==="cam")document.getElementById("cam").click();
+  else if(a==="gal")document.getElementById("gal").click();
+  else if(a==="manual"){pending={manual:true,team:null,pts:1};render()}
+  else if(a==="team"){pending.team=v==="n"?null:v;if(pending.team&&pending.pts<1)pending.pts=1;render()}
+  else if(a==="mode"){mode=v;render()}
+  else if(a==="minus"){pending.pts=Math.max(1,pending.pts-1);render()}
+  else if(a==="plus"){pending.pts=Math.min(8,pending.pts+1);render()}
+  else if(a==="redo"){pending.phase="button";pending.c=null;pending.R=null;pending.stones=[];pending.ranked=[];render()}
+  else if(a==="commit")commit();
+  else if(a==="cancel"){pending=null;render()}
+  else if(a==="undo"){var l=S.ends.pop();if(l)S.hammer=l.h;save();render()}
+  else if(a==="reset"){resetAsk=true;render()}
+  else if(a==="reset2"){resetAsk=false;pending=null;S.started=false;S.ends=[];save();render()}
+});
+document.addEventListener("input",function(ev){
+  var id=ev.target.id;if(id!=="na"&&id!=="nb")return;
+  var o=document.querySelector("#ham option[value=\""+(id==="na"?"a":"b")+"\"]");
+  if(o)o.textContent=ev.target.value.trim()||(id==="na"?"Squadra A":"Squadra B");
+});
+["cam","gal"].forEach(function(id){var el=document.getElementById(id);el.addEventListener("change",function(){var f=el.files&&el.files[0];el.value="";loadPhoto(f)})});
+if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost")){try{navigator.serviceWorker.register("sw.js")}catch(e){}}
+render();
+})();
+</script>
+</body>
+</html>
