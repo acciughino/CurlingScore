@@ -62,6 +62,10 @@ td.cur,th.cur{background:var(--soft)}
 <main>
   <h1>🥌 Curling Score</h1>
   <p class="sub">Punti dell’end, foto per archivio, tabellone aggiornato.</p>
+  <div id="update" class="card hidden" role="status">
+    <p>È disponibile una nuova versione. Prima di aggiornare, registra l’eventuale end in corso.</p>
+    <button id="update-button">Clicca per aggiornare</button>
+  </div>
   <div id="root"></div>
   <input type="file" id="cam" accept="image/*" capture="environment" class="hidden">
   <input type="file" id="gal" accept="image/*" class="hidden">
@@ -117,7 +121,7 @@ function render(){
   root.innerHTML=report?reportHTML():(S.started?gameHTML():setupHTML());
 }
 function playersHTML(t){
-  var h="<div class=\"players\"><h2>Giocatori squadra "+t.toUpperCase()+" · ordine di lancio</h2>";
+  var h="<div class=\"players\"><h2 id=\"players-"+t+"-title\">Giocatori squadra "+t.toUpperCase()+" · ordine di lancio</h2>";
   for(var i=1;i<=4;i++){
     h+="<div class=\"row\"><div><label for=\""+t+"p"+i+"\">"+i+"º lancio · nome</label><input type=\"text\" id=\""+t+"p"+i+"\" maxlength=\"60\" required></div>"+
       "<div><label for=\""+t+"r"+i+"\">Ruolo</label><select id=\""+t+"r"+i+"\" required><option value=\"\" selected disabled>Seleziona</option><option value=\"giocatore\">Giocatore</option><option value=\"viceskip\">Viceskip</option><option value=\"skip\">Skip</option></select></div></div>";
@@ -262,11 +266,39 @@ document.addEventListener("click",async function(ev){
 });
 document.addEventListener("input",function(ev){
   var id=ev.target.id;if(id!=="na"&&id!=="nb")return;
-  var o=document.querySelector("#ham option[value=\""+(id==="na"?"a":"b")+"\"]");
+  var t=id==="na"?"a":"b",name=ev.target.value.trim();
+  var title=document.getElementById("players-"+t+"-title");
+  if(title)title.textContent="Giocatori "+(name||"squadra "+t.toUpperCase())+" · ordine di lancio";
+  var o=document.querySelector("#ham option[value=\""+t+"\"]");
   if(o)o.textContent=ev.target.value.trim()||(id==="na"?"Squadra A":"Squadra B");
 });
 ["cam","gal"].forEach(function(id){var el=document.getElementById(id);el.addEventListener("change",function(){var f=el.files&&el.files[0];el.value="";loadPhoto(f)})});
-if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost")){navigator.serviceWorker.register("sw.js").catch(function(e){console.error("Service worker:",e)})}
+if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost")){
+  var hadController=!!navigator.serviceWorker.controller,updateRequested=false;
+  var updateBanner=document.getElementById("update"),updateButton=document.getElementById("update-button");
+  function showUpdate(){updateBanner.classList.remove("hidden")}
+  navigator.serviceWorker.addEventListener("controllerchange",function(){
+    if(updateRequested)location.reload();
+    else if(hadController)showUpdate();
+    hadController=true;
+  });
+  navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(function(reg){
+    function checkWaiting(){if(reg.waiting&&navigator.serviceWorker.controller)showUpdate()}
+    function watch(worker){
+      if(!worker)return;
+      worker.addEventListener("statechange",checkWaiting);
+      checkWaiting();
+    }
+    updateButton.addEventListener("click",function(){
+      updateRequested=true;
+      if(reg.waiting)reg.waiting.postMessage({type:"SKIP_WAITING"});
+      else location.reload();
+    });
+    reg.addEventListener("updatefound",function(){watch(reg.installing)});
+    watch(reg.installing);checkWaiting();
+    reg.update().catch(function(e){console.info("Controllo aggiornamenti non disponibile:",e)});
+  }).catch(function(e){console.error("Service worker:",e)});
+}
 root.textContent="Caricamento partita…";
 (async function(){
   try{

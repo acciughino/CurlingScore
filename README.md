@@ -13,6 +13,11 @@ cancellando i dati del sito. Una nuova partita sostituisce quella corrente.
 Se lo spazio disponibile non basta, il salvataggio viene segnalato e l'end
 rimane da registrare.
 
+Quando è disponibile un aggiornamento, l'app mostra **Clicca per aggiornare**.
+L'aggiornamento ricarica la pagina senza cancellare la partita salvata: registra
+prima l'eventuale end in corso. Per ricevere questa funzione da una versione più
+vecchia può essere necessario ricaricare la pagina manualmente.
+
 Al termine apri **Verbale di fine partita** per vedere formazioni, risultati e
 foto disponibili; usa **Stampa / Salva PDF** per stamparlo o salvarlo come PDF.
 Le partite precedenti all'introduzione delle formazioni restano utilizzabili,
