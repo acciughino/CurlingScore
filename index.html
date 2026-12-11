@@ -42,89 +42,69 @@ td.cur,th.cur{background:var(--soft)}
 .step{display:flex;align-items:center;justify-content:center;gap:18px;margin:14px 0}
 .step button{width:52px;padding:10px}
 .step output{font-size:40px;font-weight:800;min-width:50px;text-align:center}
-canvas{width:100%;display:block;border-radius:10px;background:#000;touch-action:manipulation}
-.instr{font-weight:700;font-size:17px;margin:0 0 10px;color:var(--accent)}
-.verdict{font-size:14px;color:var(--mute);margin:10px 0 0}
-.warn{color:#f0b04a}
 .err{color:var(--err);font-weight:600}
 .tip{font-size:13px;color:var(--mute);margin:10px 0 0}
 .hidden{display:none}
+.players{margin:12px 0}
+.players .row{align-items:end}
+.players .row>div:first-child{flex:2}
+.report-photo{max-width:100%;height:auto;border-radius:10px}
+@media print{
+  :root{--bg:#fff;--card:#fff;--ink:#000;--mute:#333;--line:#aaa;--soft:#eee;color-scheme:light}
+  main{max-width:none;padding:0}
+  main>h1,main>.sub,.no-print{display:none!important}
+  .card{break-inside:avoid}
+  .report-photo{max-height:18cm;object-fit:contain}
+}
 </style>
 </head>
 <body>
 <main>
   <h1>🥌 Curling Score</h1>
-  <p class="sub">Foto della house, punti dell’end, tabellone aggiornato.</p>
+  <p class="sub">Punti dell’end, foto per archivio, tabellone aggiornato.</p>
   <div id="root"></div>
   <input type="file" id="cam" accept="image/*" capture="environment" class="hidden">
   <input type="file" id="gal" accept="image/*" class="hidden">
 </main>
 <script>
-/*CORE*/
-var HUE={
-  rosso:function(h,s,v){return (h<14||h>345)&&s>.5&&v>.3},
-  giallo:function(h,s,v){return h>=38&&h<=68&&s>.45&&v>.5},
-  blu:function(h,s,v){return h>=195&&h<=255&&s>.45&&v>.25},
-  verde:function(h,s,v){return h>=85&&h<=165&&s>.4&&v>.25}
-};
-var STONE_R=0.0793;   // raggio pietra / raggio house (0,145 m / 1,829 m)
-function hsv(r,g,b){
-  r/=255;g/=255;b/=255;
-  var mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn,h=0;
-  if(d){if(mx===r)h=((g-b)/d+6)%6;else if(mx===g)h=(b-r)/d+2;else h=(r-g)/d+4;h*=60}
-  return [h,mx?d/mx:0,mx];
-}
-// im = {width,height,data(RGBA)}; ca/cb = nomi colore squadra A/B
-function detect(im,cx,cy,R,ca,cb){
-  var W=im.width,H=im.height,d=im.data,fa=HUE[ca],fb=HUE[cb];
-  var lab=new Uint8Array(W*H),L=1.3*R,L2=L*L;
-  var x0=Math.max(0,Math.floor(cx-L)),x1=Math.min(W-1,Math.ceil(cx+L));
-  var y0=Math.max(0,Math.floor(cy-L)),y1=Math.min(H-1,Math.ceil(cy+L));
-  for(var y=y0;y<=y1;y++)for(var x=x0;x<=x1;x++){
-    var dx=x-cx,dy=y-cy;if(dx*dx+dy*dy>L2)continue;
-    var i=y*W+x,p=i*4,c=hsv(d[p],d[p+1],d[p+2]);
-    if(fa(c[0],c[1],c[2]))lab[i]=1;else if(fb(c[0],c[1],c[2]))lab[i]=2;
-  }
-  var out=[],minA=0.0008*R*R,maxA=0.016*R*R;
-  for(var y=y0;y<=y1;y++)for(var x=x0;x<=x1;x++){
-    var s0=y*W+x,t=lab[s0];if(!t)continue;
-    var st=[s0],sx=0,sy=0,n=0,a=x,b=x,c2=y,e=y;lab[s0]=0;
-    while(st.length){
-      var q=st.pop(),qx=q%W,qy=(q-qx)/W;n++;sx+=qx;sy+=qy;
-      if(qx<a)a=qx;if(qx>b)b=qx;if(qy<c2)c2=qy;if(qy>e)e=qy;
-      var nb=[q-1,q+1,q-W,q+W];
-      for(var k=0;k<4;k++){var m=nb[k];
-        if(m>=0&&m<W*H&&lab[m]===t&&Math.abs((m%W)-qx)<=1){lab[m]=0;st.push(m)}}
-    }
-    if(n<minA||n>maxA)continue;
-    var bw=b-a+1,bh=e-c2+1,fill=n/(bw*bh),asp=bw/bh;
-    if(fill<0.5||asp<0.55||asp>1.8)continue;
-    out.push({t:t===1?"a":"b",x:sx/n,y:sy/n});
-  }
-  return out;
-}
-function score(stones,cx,cy,R){
-  var lim=R*(1+STONE_R);
-  var L=stones.map(function(s){return {t:s.t,d:Math.hypot(s.x-cx,s.y-cy)}})
-    .filter(function(s){return s.d<=lim}).sort(function(a,b){return a.d-b.d});
-  if(!L.length)return {team:null,pts:0,warn:"",list:L};
-  var t=L[0].t,n=0;while(n<L.length&&L[n].t===t)n++;
-  var warn="";
-  if(n<L.length&&L[n].d-L[n-1].d<0.02*R)warn="Distanze molto simili tra le due squadre: se serve, misura.";
-  return {team:t,pts:n,warn:warn,list:L};
-}
-/*ENDCORE*/
 (function(){
 "use strict";
 var KEY="curling-score-v2";
 var COLORS={rosso:"#e5483d",giallo:"#f2c200",blu:"#3a7be0",verde:"#35b16a"};
 var root=document.getElementById("root");
-var S=load()||{started:false,a:{name:"Squadra A",color:"rosso"},b:{name:"Squadra B",color:"giallo"},total:8,hammer:"a",ends:[]};
-var pending=null,resetAsk=false,mode="a";
-var cv=document.createElement("canvas"),ctx=cv.getContext("2d"),imgC=null,imgData=null;
+var S={started:false};
+var pending=null,resetAsk=false,report=false,busy=false,db=null,photoURLs=[];
 
-function load(){try{var t=localStorage.getItem(KEY);return t?JSON.parse(t):null}catch(e){return null}}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function openDB(){
+  return new Promise(function(resolve,reject){
+    var request=indexedDB.open("curling-score",1);
+    request.onupgradeneeded=function(){request.result.createObjectStore("game")};
+    request.onsuccess=function(){resolve(request.result)};
+    request.onerror=function(){reject(request.error)};
+    request.onblocked=function(){reject(new Error("Database bloccato da un'altra scheda."))};
+  });
+}
+function readGame(){
+  return new Promise(function(resolve,reject){
+    var tx=db.transaction("game","readonly"),request=tx.objectStore("game").get("current");
+    request.onsuccess=function(){resolve(request.result)};
+    request.onerror=function(){reject(request.error)};
+  });
+}
+function writeGame(game){
+  return new Promise(function(resolve,reject){
+    var tx=db.transaction("game","readwrite");
+    tx.objectStore("game").put(game,"current");
+    tx.oncomplete=function(){resolve()};
+    tx.onabort=tx.onerror=function(){reject(tx.error||new Error("Salvataggio non riuscito."))};
+  });
+}
+async function updateGame(game){
+  busy=true;
+  try{await writeGame(game);S=game;return true}
+  catch(e){alert("Impossibile salvare la partita nel browser: "+e.message);return false}
+  finally{busy=false}
+}
 function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]})}
 function other(t){return t==="a"?"b":"a"}
 function tot(t){return S.ends.reduce(function(n,e){return n+e[t]},0)}
@@ -133,23 +113,32 @@ function nm(t){return dot(t)+esc(S[t].name)}
 function isOver(){return S.ends.length>=S.total&&tot("a")!==tot("b")}
 
 function render(){
-  root.innerHTML=S.started?gameHTML():setupHTML();
-  var w=document.getElementById("cvwrap");if(w){w.appendChild(cv);draw()}
+  photoURLs.forEach(function(url){URL.revokeObjectURL(url)});photoURLs=[];
+  root.innerHTML=report?reportHTML():(S.started?gameHTML():setupHTML());
+}
+function playersHTML(t){
+  var h="<div class=\"players\"><h2>Giocatori squadra "+t.toUpperCase()+" · ordine di lancio</h2>";
+  for(var i=1;i<=4;i++){
+    h+="<div class=\"row\"><div><label for=\""+t+"p"+i+"\">"+i+"º lancio · nome</label><input type=\"text\" id=\""+t+"p"+i+"\" maxlength=\"60\" required></div>"+
+      "<div><label for=\""+t+"r"+i+"\">Ruolo</label><select id=\""+t+"r"+i+"\" required><option value=\"\" selected disabled>Seleziona</option><option value=\"giocatore\">Giocatore</option><option value=\"viceskip\">Viceskip</option><option value=\"skip\">Skip</option></select></div></div>";
+  }
+  return h+"</div>";
 }
 function setupHTML(){
-  var opts=function(sel){return Object.keys(COLORS).map(function(c){return "<option value=\""+c+"\""+(c===sel?" selected":"")+">"+c[0].toUpperCase()+c.slice(1)+"</option>"}).join("")};
+  var opts=function(){return "<option value=\"\" selected disabled>Seleziona</option>"+Object.keys(COLORS).map(function(c){return "<option value=\""+c+"\">"+c[0].toUpperCase()+c.slice(1)+"</option>"}).join("")};
   return "<div class=\"card\"><h2>Nuova partita</h2>"+
-  "<div class=\"row\"><div><label>Squadra A</label><input type=\"text\" id=\"na\" value=\""+esc(S.a.name)+"\" maxlength=\"20\"></div>"+
-  "<div><label>Colore maniglie A</label><select id=\"ca\">"+opts(S.a.color)+"</select></div></div>"+
-  "<div class=\"row\"><div><label>Squadra B</label><input type=\"text\" id=\"nb\" value=\""+esc(S.b.name)+"\" maxlength=\"20\"></div>"+
-  "<div><label>Colore maniglie B</label><select id=\"cb\">"+opts(S.b.color)+"</select></div></div>"+
-  "<div class=\"row\"><div><label>Numero di end</label><select id=\"tot\">"+[4,6,8,10].map(function(n){return "<option"+(n===S.total?" selected":"")+">"+n+"</option>"}).join("")+"</select></div>"+
-  "<div><label>Martello al primo end</label><select id=\"ham\"><option value=\"a\""+(S.hammer==="a"?" selected":"")+">"+esc(S.a.name)+"</option><option value=\"b\""+(S.hammer==="b"?" selected":"")+">"+esc(S.b.name)+"</option></select></div></div>"+
-  "<p class=\"tip\">I colori servono per riconoscere le maniglie nella foto e devono essere diversi.</p>"+
+  "<div class=\"row\"><div><label for=\"na\">Squadra A</label><input type=\"text\" id=\"na\" maxlength=\"20\" required></div>"+
+  "<div><label for=\"ca\">Colore maniglie A</label><select id=\"ca\" required>"+opts()+"</select></div></div>"+
+  "<div class=\"row\"><div><label for=\"nb\">Squadra B</label><input type=\"text\" id=\"nb\" maxlength=\"20\" required></div>"+
+  "<div><label for=\"cb\">Colore maniglie B</label><select id=\"cb\" required>"+opts()+"</select></div></div>"+
+  playersHTML("a")+playersHTML("b")+
+  "<div class=\"row\"><div><label for=\"tot\">Numero di end</label><select id=\"tot\" required><option value=\"\" selected disabled>Seleziona</option>"+[4,6,8,10].map(function(n){return "<option>"+n+"</option>"}).join("")+"</select></div>"+
+  "<div><label for=\"ham\">Martello al primo end</label><select id=\"ham\" required><option value=\"\" selected disabled>Seleziona</option><option value=\"a\">Squadra A</option><option value=\"b\">Squadra B</option></select></div></div>"+
+  "<p class=\"tip\">Scegli colori diversi per distinguere le squadre sul tabellone.</p>"+
   "<div style=\"height:12px\"></div><button data-act=\"start\">Inizia la partita</button><p id=\"serr\" class=\"err\"></p></div>";
 }
 function board(){
-  var n=Math.max(S.total,S.ends.length+(S.ends.length>=S.total?1:0)),cur=S.ends.length;
+  var n=Math.max(S.total,S.ends.length+(S.ends.length>=S.total&&!isOver()?1:0)),cur=isOver()?-1:S.ends.length;
   var h="<div class=\"tbl\"><table><thead><tr><th class=\"name\"></th>";
   for(var i=0;i<n;i++)h+="<th"+(i===cur?" class=\"cur\"":"")+">"+(i+1)+"</th>";
   h+="<th>TOT</th></tr></thead><tbody>";
@@ -176,10 +165,29 @@ function gameHTML(){
     h+="<div class=\"card\"><h2>End "+(S.ends.length+1)+"</h2>"+
     "<div class=\"big\"><button data-act=\"cam\">📷 Scatta foto</button><button class=\"sec\" data-act=\"gal\">🖼️ Galleria</button></div>"+
     "<button class=\"sec\" data-act=\"manual\">Inserisci a mano / end nullo</button>"+
-    "<p class=\"tip\">Scatta dall’alto, con tutta la house inquadrata. Poi tocchi il centro e il bordo della house e l’app cerca le maniglie.</p></div>";
-  }
+    "<p class=\"tip\">La foto è facoltativa e viene conservata solo per archivio. Il punteggio si inserisce a mano.</p></div>";
+  }else h+="<div class=\"card\"><button data-act=\"report\">📋 Verbale di fine partita</button></div>";
   h+="<div class=\"row\">"+(S.ends.length?"<button class=\"ghost\" data-act=\"undo\">↩︎ Annulla ultimo end</button>":"<span></span>")+
     (resetAsk?"<button class=\"ghost err\" data-act=\"reset2\">Sicuro? Cancella tutto</button>":"<button class=\"ghost\" data-act=\"reset\">Nuova partita</button>")+"</div>";
+  return h;
+}
+function reportHTML(){
+  var h="<div class=\"no-print row\"><button class=\"sec\" data-act=\"back\">Torna alla partita</button><button data-act=\"print\">Stampa / Salva PDF</button></div>"+
+    "<div class=\"card\"><h2>Verbale di fine partita</h2>"+
+    "<p>"+esc(S.a.name)+" "+tot("a")+" – "+tot("b")+" "+esc(S.b.name)+"</p>"+
+    "<p>"+statusText()+"</p>"+
+    (S.startedAt?"<p>Inizio: "+esc(new Date(S.startedAt).toLocaleString("it-IT"))+(S.finishedAt?"<br>Fine: "+esc(new Date(S.finishedAt).toLocaleString("it-IT")):"")+"</p>":"")+
+    ["a","b"].map(function(t){
+      var players=S[t].players;
+      return "<h2>"+esc(S[t].name)+" · ordine di lancio</h2>"+
+        (players&&players.length?"<ol>"+players.map(function(p){return "<li>"+esc(p.name)+" · "+esc(p.role==="giocatore"?"Giocatore":p.role==="skip"?"Skip":"Viceskip")+"</li>"}).join("")+"</ol>":"<p>Giocatori non disponibili per questa partita.</p>");
+    }).join("")+"</div><div class=\"card\"><h2>Punteggio per end</h2>"+board()+"</div>";
+  S.ends.forEach(function(e,i){
+    h+="<div class=\"card\"><h2>End "+(i+1)+"</h2><p>"+esc(S.a.name)+" "+e.a+" – "+e.b+" "+esc(S.b.name)+" · Martello: "+esc(S[e.h].name)+"</p>";
+    if(e.photo){var url=URL.createObjectURL(e.photo);photoURLs.push(url);h+="<img class=\"report-photo\" src=\""+url+"\" alt=\"Foto dell’end "+(i+1)+"\">"}
+    else h+="<p>Foto non disponibile.</p>";
+    h+="</div>";
+  });
   return h;
 }
 function commitPanel(p){
@@ -194,108 +202,63 @@ function commitPanel(p){
 }
 function pendingHTML(){
   var p=pending,h="<div class=\"card\"><h2>End "+(S.ends.length+1)+"</h2>";
-  if(p.manual)return h+commitPanel(p)+"</div>";
-  if(p.phase==="button")return h+"<p class=\"instr\">1 · Tocca il centro della house (il button)</p><div id=\"cvwrap\"></div><div style=\"height:10px\"></div><button class=\"sec\" data-act=\"cancel\">Scarta</button></div>";
-  if(p.phase==="edge")return h+"<p class=\"instr\">2 · Tocca il bordo esterno della house</p><div id=\"cvwrap\"></div><div style=\"height:10px\"></div><button class=\"sec\" data-act=\"redo\">Rifai il centro</button></div>";
-  h+="<div id=\"cvwrap\"></div>"+
-    "<label>Tocca la foto per correggere le pietre</label><div class=\"seg\">"+
-    "<button data-act=\"mode\" data-v=\"a\" class=\""+(mode==="a"?"on":"")+"\">"+nm("a")+"</button>"+
-    "<button data-act=\"mode\" data-v=\"b\" class=\""+(mode==="b"?"on":"")+"\">"+nm("b")+"</button>"+
-    "<button data-act=\"mode\" data-v=\"x\" class=\""+(mode==="x"?"on":"")+"\">Rimuovi</button></div>"+
-    "<p class=\"tip\">Su una pietra già rilevata la cambia di squadra (o la toglie con Rimuovi). In un punto vuoto aggiunge una pietra.</p>"+
-    "<p class=\"verdict\">"+p.note+(p.warn?" <span class=\"warn\">"+esc(p.warn)+"</span>":"")+"</p><div style=\"height:6px\"></div>";
-  return h+commitPanel(p)+"<div style=\"height:8px\"></div><button class=\"ghost\" data-act=\"redo\">Rifai il centro e il bordo</button></div>";
+  h+="<p class=\"tip\">"+(p.photo?"Foto selezionata: "+esc(p.photo.name):"Nessuna foto selezionata (facoltativa).")+"</p>"+
+    "<div class=\"big\"><button class=\"sec\" data-act=\"cam\">📷 Scatta foto</button><button class=\"sec\" data-act=\"gal\">🖼️ Galleria</button></div>"+
+    (p.photo?"<button class=\"ghost\" data-act=\"remove-photo\">Rimuovi foto</button>":"");
+  return h+commitPanel(p)+"</div>";
 }
 
-// ---- foto e disegno
 function loadPhoto(file){
   if(!file)return;
-  var url=URL.createObjectURL(file),im=new Image();
-  im.onload=function(){
-    var k=Math.min(1,1000/Math.max(im.width,im.height));
-    imgC=document.createElement("canvas");imgC.width=Math.round(im.width*k);imgC.height=Math.round(im.height*k);
-    imgC.getContext("2d").drawImage(im,0,0,imgC.width,imgC.height);
-    imgData=imgC.getContext("2d").getImageData(0,0,imgC.width,imgC.height);
-    cv.width=imgC.width;cv.height=imgC.height;URL.revokeObjectURL(url);
-    pending={phase:"button",team:null,pts:1,stones:[],note:""};render();
-  };
-  im.onerror=function(){URL.revokeObjectURL(url)};
-  im.src=url;
+  if(file.type&&file.type.indexOf("image/")!==0){alert("Seleziona un file immagine.");return}
+  if(!pending)pending={team:null,pts:1};
+  pending.photo=file;render();
 }
-function draw(){
-  if(!imgC||!pending||pending.manual)return;
-  var p=pending;ctx.drawImage(imgC,0,0);
-  var lw=Math.max(2,cv.width/300);
-  if(p.c){
-    ctx.strokeStyle="#fff";ctx.lineWidth=lw;
-    ctx.beginPath();ctx.moveTo(p.c.x-14,p.c.y);ctx.lineTo(p.c.x+14,p.c.y);ctx.moveTo(p.c.x,p.c.y-14);ctx.lineTo(p.c.x,p.c.y+14);ctx.stroke();
-  }
-  if(p.R){
-    ctx.setLineDash([8,6]);ctx.strokeStyle="#fff";ctx.beginPath();ctx.arc(p.c.x,p.c.y,p.R,0,7);ctx.stroke();ctx.setLineDash([]);
-    var lim=p.R*(1+STONE_R),rank={};
-    (p.res&&p.res.list||[]).forEach(function(s,i){rank[s.x+","+s.y]=i+1});
-    p.stones.forEach(function(s){
-      var inH=Math.hypot(s.x-p.c.x,s.y-p.c.y)<=lim;
-      ctx.lineWidth=lw*1.6;ctx.strokeStyle=COLORS[S[s.t].color];ctx.globalAlpha=inH?1:.5;
-      ctx.beginPath();ctx.arc(s.x,s.y,p.R*STONE_R,0,7);ctx.stroke();ctx.globalAlpha=1;
-    });
-    (p.ranked||[]).forEach(function(s,i){
-      ctx.fillStyle="#000";ctx.fillRect(s.x-9,s.y-10,18,20);ctx.fillStyle="#fff";ctx.font="bold 15px system-ui";ctx.textAlign="center";ctx.fillText(String(i+1),s.x,s.y+6);
-    });
-  }
-}
-function recompute(){
-  var p=pending,r=score(p.stones,p.c.x,p.c.y,p.R);
-  var lim=p.R*(1+STONE_R);
-  p.ranked=p.stones.filter(function(s){return Math.hypot(s.x-p.c.x,s.y-p.c.y)<=lim})
-    .sort(function(a,b){return Math.hypot(a.x-p.c.x,a.y-p.c.y)-Math.hypot(b.x-p.c.x,b.y-p.c.y)});
-  p.res=r;p.team=r.team;p.pts=r.team?r.pts:0;p.warn=r.warn;
-  var na=r.list.filter(function(s){return s.t==="a"}).length,nb=r.list.length-na;
-  p.note=p.stones.length?"Pietre nella house: "+esc(S.a.name)+" "+na+", "+esc(S.b.name)+" "+nb+". Controlla i cerchi sulla foto.":"Nessuna maniglia rilevata: controlla i colori scelti o aggiungi le pietre toccando la foto.";
-}
-cv.addEventListener("click",function(ev){
-  var p=pending;if(!p||p.manual)return;
-  var b=cv.getBoundingClientRect(),x=(ev.clientX-b.left)*cv.width/b.width,y=(ev.clientY-b.top)*cv.height/b.height;
-  if(p.phase==="button"){p.c={x:x,y:y};p.phase="edge";render()}
-  else if(p.phase==="edge"){
-    p.R=Math.hypot(x-p.c.x,y-p.c.y);if(p.R<30){return}
-    p.stones=detect(imgData,p.c.x,p.c.y,p.R,S.a.color,S.b.color);p.phase="review";recompute();render();
-  }else{
-    var best=-1,bd=p.R*0.1;
-    p.stones.forEach(function(s,i){var d=Math.hypot(s.x-x,s.y-y);if(d<bd){bd=d;best=i}});
-    if(best>=0){if(mode==="x")p.stones.splice(best,1);else p.stones[best].t=mode}
-    else if(mode!=="x")p.stones.push({t:mode,x:x,y:y});
-    recompute();render();
-  }
-});
 
-function commit(){
+async function commit(){
   var p=pending;if(!p)return;
   var e={a:0,b:0,h:S.hammer};if(p.team)e[p.team]=p.pts;
-  S.ends.push(e);if(p.team)S.hammer=other(p.team);
-  pending=null;save();render();
+  if(p.photo)e.photo=p.photo;
+  var game=Object.assign({},S,{ends:S.ends.concat([e]),hammer:p.team?other(p.team):S.hammer});
+  if(game.ends.length>=game.total&&game.ends.reduce(function(n,end){return n+end.a-end.b},0)!==0)game.finishedAt=new Date().toISOString();
+  if(await updateGame(game)){pending=null;render()}
 }
-document.addEventListener("click",function(ev){
+document.addEventListener("click",async function(ev){
   var b=ev.target.closest("[data-act]");if(!b)return;
+  if(busy)return;
   var a=b.getAttribute("data-act"),v=b.getAttribute("data-v");
   if(a==="start"){
     var ca=document.getElementById("ca").value,cb=document.getElementById("cb").value;
+    var na=document.getElementById("na").value.trim(),nb=document.getElementById("nb").value.trim();
+    var total=document.getElementById("tot").value,hammer=document.getElementById("ham").value;
+    if(!na||!nb||!ca||!cb||!total||!hammer){document.getElementById("serr").textContent="Compila i nomi delle squadre e seleziona colori, numero di end e martello.";return}
     if(ca===cb){document.getElementById("serr").textContent="Scegli due colori diversi.";return}
-    S={started:true,a:{name:document.getElementById("na").value.trim()||"Squadra A",color:ca},b:{name:document.getElementById("nb").value.trim()||"Squadra B",color:cb},total:parseInt(document.getElementById("tot").value,10),hammer:document.getElementById("ham").value,ends:[]};
-    save();render();
+    var teams={};
+    for(var t of ["a","b"]){
+      var players=[];
+      for(var i=1;i<=4;i++)players.push({name:document.getElementById(t+"p"+i).value.trim(),role:document.getElementById(t+"r"+i).value});
+      if(players.some(function(p){return !p.name||!p.role})||players.filter(function(p){return p.role==="skip"}).length!==1||players.filter(function(p){return p.role==="viceskip"}).length!==1){
+        document.getElementById("serr").textContent="Inserisci quattro nomi e ruoli, con uno skip e un viceskip per ogni squadra.";return;
+      }
+      teams[t]={name:t==="a"?na:nb,color:t==="a"?ca:cb,players:players};
+    }
+    var game={started:true,a:teams.a,b:teams.b,total:parseInt(total,10),hammer:hammer,ends:[],startedAt:new Date().toISOString()};
+    if(await updateGame(game))render();
   }else if(a==="cam")document.getElementById("cam").click();
   else if(a==="gal")document.getElementById("gal").click();
-  else if(a==="manual"){pending={manual:true,team:null,pts:1};render()}
+  else if(a==="manual"){pending={team:null,pts:1};render()}
   else if(a==="team"){pending.team=v==="n"?null:v;if(pending.team&&pending.pts<1)pending.pts=1;render()}
-  else if(a==="mode"){mode=v;render()}
+  else if(a==="remove-photo"){delete pending.photo;render()}
   else if(a==="minus"){pending.pts=Math.max(1,pending.pts-1);render()}
   else if(a==="plus"){pending.pts=Math.min(8,pending.pts+1);render()}
-  else if(a==="redo"){pending.phase="button";pending.c=null;pending.R=null;pending.stones=[];pending.ranked=[];render()}
   else if(a==="commit")commit();
   else if(a==="cancel"){pending=null;render()}
-  else if(a==="undo"){var l=S.ends.pop();if(l)S.hammer=l.h;save();render()}
+  else if(a==="undo"){var l=S.ends[S.ends.length-1];if(l){var game=Object.assign({},S,{ends:S.ends.slice(0,-1),hammer:l.h});delete game.finishedAt;if(await updateGame(game))render()}}
   else if(a==="reset"){resetAsk=true;render()}
-  else if(a==="reset2"){resetAsk=false;pending=null;S.started=false;S.ends=[];save();render()}
+  else if(a==="reset2"){if(await updateGame({started:false})){resetAsk=false;pending=null;render()}}
+  else if(a==="report"){report=true;render()}
+  else if(a==="back"){report=false;render()}
+  else if(a==="print")window.print();
 });
 document.addEventListener("input",function(ev){
   var id=ev.target.id;if(id!=="na"&&id!=="nb")return;
@@ -303,8 +266,20 @@ document.addEventListener("input",function(ev){
   if(o)o.textContent=ev.target.value.trim()||(id==="na"?"Squadra A":"Squadra B");
 });
 ["cam","gal"].forEach(function(id){var el=document.getElementById(id);el.addEventListener("change",function(){var f=el.files&&el.files[0];el.value="";loadPhoto(f)})});
-if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost")){try{navigator.serviceWorker.register("sw.js")}catch(e){}}
-render();
+if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost")){navigator.serviceWorker.register("sw.js").catch(function(e){console.error("Service worker:",e)})}
+root.textContent="Caricamento partita…";
+(async function(){
+  try{
+    db=await openDB();
+    var game=await readGame();
+    if(!game){
+      var legacy=localStorage.getItem(KEY);
+      if(legacy){game=JSON.parse(legacy);await writeGame(game)}
+    }
+    if(game)S=game;
+    render();
+  }catch(e){root.innerHTML="<p class=\"err\">Impossibile aprire il database locale: "+esc(e.message)+". Controlla le impostazioni del browser e ricarica la pagina.</p>"}
+})();
 })();
 </script>
 </body>
